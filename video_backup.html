@@ -1,0 +1,1874 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClipSlice Pro — Smart Video Editor with Selection Tool</title>
+  
+  <!-- Load Tailwind CSS synchronously (required for config) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  
+  <!-- Tailwind Config -->
+  <script>
+    // Wait for tailwind to load
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+            colors: {
+              surface: { 950: '#09090b', 900: '#111114', 850: '#16161b', 800: '#1c1c22', 750: '#23232b' },
+            },
+          },
+        },
+      };
+    }
+  </script>
+  <style>
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #111114; }
+    ::-webkit-scrollbar-thumb { background: #32323c; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #4b4b5a; }
+
+    .timeline-block {
+      transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+      position: relative;
+    }
+    .timeline-block:hover {
+      transform: scaleY(1.12);
+      filter: brightness(1.18);
+      z-index: 10;
+    }
+    .timeline-block.selected {
+      box-shadow: 0 0 0 3px #10b981, 0 0 20px rgba(16, 185, 129, 0.6);
+      z-index: 20;
+    }
+    .timeline-block.disabled {
+      opacity: 0.3;
+      filter: grayscale(1);
+    }
+    .timeline-block .select-checkbox {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      background: rgba(0,0,0,0.7);
+      border: 2px solid #10b981;
+      border-radius: 3px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .timeline-block.selected .select-checkbox {
+      background: #10b981;
+    }
+    .timeline-block.selected .select-checkbox::after {
+      content: '✓';
+      color: white;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    @keyframes activeGlow {
+      0%, 100% { border-color: rgba(99, 102, 241, 0.45); }
+      50% { border-color: rgba(139, 92, 246, 0.95); }
+    }
+    .cutting-glow {
+      animation: activeGlow 1.8s ease-in-out infinite;
+    }
+
+    @keyframes stripeMove {
+      0% { background-position: 0 0; }
+      100% { background-position: 32px 0; }
+    }
+    .progress-striped {
+      background-image: linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.14) 25%,
+        transparent 25%,
+        transparent 50%,
+        rgba(255, 255, 255, 0.14) 50%,
+        rgba(255, 255, 255, 0.14) 75%,
+        transparent 75%,
+        transparent
+      );
+      background-size: 32px 32px;
+      animation: stripeMove 1s linear infinite;
+    }
+
+    /* Selection Tool Styles */
+    .selection-mode .timeline-block {
+      cursor: pointer;
+    }
+    .selection-tools {
+      background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <video id="procVideo" class="hidden" playsinline crossorigin="anonymous"></video>
+  <canvas id="procCanvas" class="hidden"></canvas>
+  <canvas id="bgBlurCanvas" class="hidden"></canvas>
+
+  <!-- Preview Modal -->
+  <div id="previewModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-surface-900 border border-zinc-800 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800">
+        <div>
+          <h3 id="modalTitle" class="text-sm font-semibold text-white">Part Preview</h3>
+          <p id="modalSubtitle" class="text-xs text-zinc-400 mt-0.5">—</p>
+        </div>
+        <button id="closeModalBtn" type="button" class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-surface-800 transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="bg-black aspect-video flex items-center justify-center">
+        <video id="modalVideo" controls playsinline class="w-full h-full max-h-[65vh]"></video>
+      </div>
+      <div class="flex items-center justify-between px-5 py-3 border-t border-zinc-800 bg-surface-950/60">
+        <span id="modalMeta" class="text-xs text-zinc-400 tabular-nums">—</span>
+        <button id="modalDownloadBtn" type="button" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+          </svg>
+          Download MP4
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="sticky top-0 z-40 border-b border-zinc-800/80 bg-surface-950/85 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center shadow-lg shadow-indigo-500/25 shrink-0">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121m0 5.758a3 3 0 10-4.243 4.243 3 3 0 004.243-4.243zm0-5.758a3 3 0 10-4.243-4.243 3 3 0 004.243 4.243z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white leading-none">
+            Clip<span class="text-indigo-400">Slice</span> <span class="text-emerald-400 text-xs">PRO</span>
+          </h1>
+          <p class="text-[11px] text-zinc-400 mt-0.5">Smart Video Editor with Selection Tool • TikTok Ready • olive films</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <span class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          100% Client-Side
+        </span>
+        <span id="headerRatioBadge" class="hidden xl:inline-flex items-center text-[11px] font-medium text-fuchsia-300 bg-fuchsia-500/10 border border-fuchsia-500/25 px-2.5 py-1 rounded-full">
+          Original Size
+        </span>
+        <button id="changeVideoBtn" type="button" class="hidden inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white bg-surface-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-2 rounded-lg transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 12V3m0 0l-4 4m4-4l4 4" />
+          </svg>
+          New Video
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+    <!-- UPLOAD SECTION -->
+    <section id="uploadSection" class="max-w-3xl mx-auto my-6 sm:my-12">
+      <div class="text-center mb-8 space-y-2.5">
+        <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 px-3 py-1 rounded-full">
+          ✨ NEW: Select Parts • Turbo 8x • TikTok Compatible • olive films branding
+        </span>
+        <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+          Edit & cut <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-fuchsia-400">any video</span> with precision
+        </h2>
+        <p class="text-sm sm:text-base text-zinc-400 max-w-xl mx-auto">
+          Drop a video below to <strong>select specific parts</strong>, auto-split, reframe for TikTok/YouTube with <strong>olive films</strong> branding and <strong>Part labels</strong>, and save as MP4.
+        </p>
+      </div>
+
+      <div id="dropzone" class="group relative rounded-3xl border-2 border-dashed border-zinc-700/80 hover:border-indigo-500/70 bg-surface-900/80 hover:bg-surface-850/90 transition-all p-10 sm:p-14 text-center cursor-pointer shadow-xl">
+        <input id="fileInput" type="file" accept="video/*,.mkv,.avi,.mov,.mp4,.webm,.flv,.wmv,.m4v,.3gp,.mpg,.mpeg,.ts,.mts,.m2ts" class="hidden" />
+        <div class="w-16 h-16 mx-auto mb-5 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center group-hover:scale-105 transition-transform">
+          <svg class="w-8 h-8 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+          </svg>
+        </div>
+        <h3 class="text-lg font-bold text-white mb-1">Drag & drop your video here</h3>
+        <p class="text-sm text-zinc-400 mb-6">or click to browse from your device</p>
+        <button id="browseBtn" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+          </svg>
+          Choose Video File
+        </button>
+        <div class="mt-7 flex flex-wrap items-center justify-center gap-2 text-[11px] text-zinc-400">
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">MP4</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">MKV</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">AVI</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">WebM</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">MOV</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">FLV</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">WMV</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">M4V</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">3GP</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">MPG</span>
+          <span class="px-2.5 py-1 rounded-md bg-surface-800 border border-zinc-800">TS</span>
+          <span class="px-2.5 py-1 rounded-md bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">+ All Video Formats</span>
+          <span class="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">No Upload • Private</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- EDITOR WORKSPACE -->
+    <section id="workspaceSection" class="hidden space-y-6">
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- Left: Video Preview & Timeline -->
+        <div class="lg:col-span-7 space-y-5">
+
+          <!-- Video Preview -->
+          <div class="bg-surface-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
+            <div class="flex items-center justify-between px-4 py-2.5 border-b border-zinc-800/80 bg-surface-950/60">
+              <span class="text-[11px] font-semibold text-zinc-400">Live Output Preview</span>
+              <span id="previewRatioBadge" class="text-[11px] font-semibold text-fuchsia-300 bg-fuchsia-500/15 border border-fuchsia-500/30 px-2.5 py-0.5 rounded-full">
+                Original
+              </span>
+            </div>
+
+            <div class="relative bg-black aspect-video flex items-center justify-center p-2">
+              <video id="previewVideo" controls playsinline class="w-full h-full"></video>
+              <canvas id="previewCanvas" class="hidden max-h-full max-w-full rounded-lg shadow-2xl border border-zinc-800/80"></canvas>
+            </div>
+
+            <div id="previewCanvasBar" class="hidden px-4 py-2.5 border-t border-zinc-800/80 bg-surface-950/60 flex items-center gap-3">
+              <button id="previewPlayBtn" type="button" class="px-3 py-1 rounded-lg bg-surface-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-white transition cursor-pointer">
+                Play
+              </button>
+              <span id="previewTimeText" class="text-xs font-mono text-zinc-400 tabular-nums w-24">0:00 / 0:00</span>
+              <input id="previewSeek" type="range" min="0" max="100" value="0" step="0.1" class="flex-1 accent-indigo-500 cursor-pointer" />
+            </div>
+
+            <!-- Video Info -->
+            <div class="p-4 border-t border-zinc-800 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <h2 id="fileNameDisplay" class="text-sm font-bold text-white truncate max-w-md">—</h2>
+                  <p class="text-[11px] text-zinc-400 mt-0.5">Video Inspector</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div class="bg-surface-850 border border-zinc-800 rounded-xl px-3 py-2">
+                  <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Duration</p>
+                  <p id="metaDuration" class="text-xs font-bold text-white mt-0.5 tabular-nums">—</p>
+                </div>
+                <div class="bg-surface-850 border border-zinc-800 rounded-xl px-3 py-2">
+                  <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Resolution</p>
+                  <p id="metaResolution" class="text-xs font-bold text-white mt-0.5 tabular-nums">—</p>
+                </div>
+                <div class="bg-surface-850 border border-zinc-800 rounded-xl px-3 py-2">
+                  <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Aspect</p>
+                  <p id="metaAspect" class="text-xs font-bold text-white mt-0.5 tabular-nums">—</p>
+                </div>
+                <div class="bg-surface-850 border border-zinc-800 rounded-xl px-3 py-2">
+                  <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">FPS</p>
+                  <p id="metaFps" class="text-xs font-bold text-white mt-0.5 tabular-nums">30</p>
+                </div>
+                <div class="bg-surface-850 border border-zinc-800 rounded-xl px-3 py-2 col-span-2 sm:col-span-1">
+                  <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">File Size</p>
+                  <p id="metaSize" class="text-xs font-bold text-white mt-0.5 tabular-nums">—</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selection Tools Panel -->
+          <div class="bg-gradient-to-r from-emerald-500/10 to-teal-500/10 border-2 border-emerald-500/30 rounded-2xl p-5 shadow-xl">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-2">
+                <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <h3 class="text-sm font-bold text-white">Selection Tools</h3>
+              </div>
+              <span id="selectedCountBadge" class="text-[11px] font-semibold text-emerald-300 bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1 rounded-full">
+                All Selected
+              </span>
+            </div>
+            
+            <div class="grid grid-cols-3 gap-2">
+              <button id="selectAllBtn" type="button" class="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                Select All
+              </button>
+              <button id="deselectAllBtn" type="button" class="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+                Clear
+              </button>
+              <button id="invertSelectionBtn" type="button" class="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                </svg>
+                Invert
+              </button>
+            </div>
+            
+            <p class="text-[11px] text-zinc-400 mt-3">Click parts on the timeline below to select/deselect them. Only selected parts will be cut.</p>
+          </div>
+
+          <!-- Timeline -->
+          <div class="bg-surface-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-white">Interactive Timeline</h3>
+                <p class="text-[11px] text-zinc-400">Click segments to select for cutting</p>
+              </div>
+              <span id="timelineCountBadge" class="text-[11px] font-semibold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 rounded-full tabular-nums">
+                0 Parts
+              </span>
+            </div>
+
+            <div class="relative pt-1 pb-2 selection-mode">
+              <div id="timelineBar" class="relative w-full h-14 rounded-xl bg-surface-950 border border-zinc-800 p-1 flex gap-1 overflow-hidden"></div>
+              <div class="flex items-center justify-between text-[10px] text-zinc-500 font-medium mt-1.5 tabular-nums">
+                <span>00:00</span>
+                <span id="timelineMid">00:00</span>
+                <span id="timelineEnd">00:00</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Controls -->
+        <div class="lg:col-span-5 bg-surface-900 border border-zinc-800 rounded-2xl p-5 space-y-5 shadow-xl">
+
+          <!-- Split Duration -->
+          <div class="space-y-3">
+            <h3 class="text-sm font-bold text-white">1. Split Duration</h3>
+
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" data-preset="60" class="preset-btn text-xs font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                1 min
+              </button>
+              <button type="button" data-preset="120" class="preset-btn text-xs font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                2 min
+              </button>
+              <button type="button" data-preset="180" class="preset-btn text-xs font-semibold py-2 px-2 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer">
+                3 min
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label for="segMinutes" class="block text-[11px] font-medium text-zinc-400 mb-1">Minutes</label>
+                <input id="segMinutes" type="number" min="0" max="10" value="3"
+                  class="w-full bg-surface-800 border border-zinc-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 rounded-xl px-3.5 py-2 text-white font-bold text-sm outline-none transition tabular-nums" />
+              </div>
+              <div>
+                <label for="segSeconds" class="block text-[11px] font-medium text-zinc-400 mb-1">Seconds</label>
+                <input id="segSeconds" type="number" min="0" max="59" value="0"
+                  class="w-full bg-surface-800 border border-zinc-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 rounded-xl px-3.5 py-2 text-white font-bold text-sm outline-none transition tabular-nums" />
+              </div>
+            </div>
+
+            <div class="bg-surface-850 border border-zinc-800 rounded-xl p-3 space-y-1.5 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="text-zinc-400">Total parts:</span>
+                <span id="summaryPartCount" class="font-bold text-white tabular-nums">—</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-zinc-400">Selected to cut:</span>
+                <span id="summarySelectedCount" class="font-bold text-emerald-300 tabular-nums">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Output Size -->
+          <div class="pt-4 border-t border-zinc-800/80 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-white">2. Output Format</h3>
+              <span id="outputResHint" class="text-[10px] font-semibold text-fuchsia-300 bg-fuchsia-500/15 border border-fuchsia-500/30 px-2 py-0.5 rounded-md tabular-nums">
+                Source
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-ratio="original" class="ratio-btn text-left py-2 px-3 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer">
+                <div class="text-xs font-semibold">Original</div>
+                <div class="text-[10px] text-zinc-400">Keep source</div>
+              </button>
+              <button type="button" data-ratio="tiktok" class="ratio-btn text-left py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                <div class="text-xs font-semibold">TikTok/Shorts</div>
+                <div class="text-[10px] text-zinc-400">9:16 • 1080×1920</div>
+              </button>
+              <button type="button" data-ratio="youtube" class="ratio-btn text-left py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                <div class="text-xs font-semibold">YouTube</div>
+                <div class="text-[10px] text-zinc-400">16:9 • 1920×1080</div>
+              </button>
+              <button type="button" data-ratio="square" class="ratio-btn text-left py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                <div class="text-xs font-semibold">Square</div>
+                <div class="text-[10px] text-zinc-400">1:1 • 1080×1080</div>
+              </button>
+            </div>
+
+            <div id="fitModeContainer" class="hidden grid grid-cols-2 gap-2 pt-1">
+              <button type="button" data-fit="blur" class="fit-btn text-xs font-semibold py-2 px-2.5 rounded-xl bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/50 transition cursor-pointer">
+                Blur + Branding
+              </button>
+              <button type="button" data-fit="crop" class="fit-btn text-xs font-semibold py-2 px-2.5 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                Center Crop
+              </button>
+            </div>
+          </div>
+
+          <!-- Speed Mode -->
+          <div class="pt-4 border-t border-zinc-800/80 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-white">3. Processing Speed</h3>
+              <span id="etaBadge" class="text-[11px] font-bold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-0.5 rounded-full tabular-nums">
+                ETA: —
+              </span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5">
+              <button type="button" data-speed="1" class="speed-btn text-[11px] font-semibold py-2 px-1.5 rounded-xl bg-surface-800 text-zinc-300 border border-zinc-700 hover:bg-zinc-700 transition cursor-pointer">
+                Normal<br/><span class="text-[10px] text-zinc-400">1x • Audio</span>
+              </button>
+              <button type="button" data-speed="4" class="speed-btn text-[11px] font-semibold py-2 px-1.5 rounded-xl bg-surface-800 text-zinc-300 border border-zinc-700 hover:bg-zinc-700 transition cursor-pointer">
+                Fast<br/><span class="text-[10px] text-zinc-400">4x • Video</span>
+              </button>
+              <button type="button" data-speed="8" class="speed-btn text-[11px] font-semibold py-2 px-1.5 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer">
+                Turbo<br/><span class="text-[10px] text-indigo-300">8x • Video</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Voice Effects -->
+          <div class="pt-4 border-t border-zinc-800/80 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-white flex items-center gap-1.5">
+                <svg class="w-4 h-4 text-pink-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                </svg>
+                4. Voice Effects (NEW!)
+              </h3>
+              <span class="text-[10px] font-semibold text-pink-300 bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 rounded-md">
+                AI Audio
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-voice="none" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer">
+                Original Voice
+              </button>
+              <button type="button" data-voice="male-to-female" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                Male → Female
+              </button>
+              <button type="button" data-voice="female-to-male" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                Female → Male
+              </button>
+              <button type="button" data-voice="sad" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                😢 Sad Voice
+              </button>
+              <button type="button" data-voice="fun" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                😄 Fun/Happy
+              </button>
+              <button type="button" data-voice="crazy" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                🤪 Crazy/Excited
+              </button>
+              <button type="button" data-voice="kids" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                👶 Kids Voice
+              </button>
+              <button type="button" data-voice="boring" class="voice-btn text-[11px] font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer">
+                😴 Boring/Slow
+              </button>
+            </div>
+
+            <p class="text-[11px] text-zinc-400 leading-snug">
+              Voice effects work in Normal (1x) speed mode only. Effects are applied using Web Audio API filters.
+            </p>
+          </div>
+
+          <!-- Save Folder -->
+          <div class="pt-4 border-t border-zinc-800/80 space-y-2.5">
+            <h3 class="text-sm font-bold text-white">5. Save Location</h3>
+
+            <div id="folderEmptyState">
+              <button id="chooseFolderBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-surface-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-semibold transition cursor-pointer">
+                <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                </svg>
+                Choose Save Folder
+              </button>
+              <p class="text-[10px] text-zinc-500 mt-1.5 text-center">Auto-save to folder or download via browser</p>
+            </div>
+
+            <div id="folderSelectedState" class="hidden flex items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3.5 py-2.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" />
+                </svg>
+                <span id="selectedFolderName" class="text-xs font-semibold text-emerald-200 truncate">—</span>
+              </div>
+              <button id="clearFolderBtn" type="button" class="text-[11px] font-medium text-zinc-400 hover:text-rose-300 px-2 py-1 rounded-md hover:bg-rose-500/10 transition cursor-pointer">Clear</button>
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="pt-3 border-t border-zinc-800/80 space-y-2.5">
+            <button id="startCutBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 hover:from-indigo-500 hover:via-violet-500 hover:to-fuchsia-500 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 transition cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121m0 5.758a3 3 0 10-4.243 4.243 3 3 0 004.243-4.243zm0-5.758a3 3 0 10-4.243-4.243 3 3 0 004.243 4.243z" />
+              </svg>
+              Cut Selected Parts
+            </button>
+
+            <div id="activeControlsRow" class="hidden grid grid-cols-2 gap-2">
+              <button id="pauseResumeBtn" type="button" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold transition cursor-pointer">
+                Pause
+              </button>
+              <button id="cancelCutBtn" type="button" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold transition cursor-pointer">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Progress Panel -->
+      <div id="progressPanel" class="hidden bg-gradient-to-r from-indigo-500/10 via-violet-500/10 to-fuchsia-500/10 border-2 border-indigo-500/30 rounded-2xl p-6 space-y-4 cutting-glow">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-1">
+              <span id="activeSpeedBadge" class="text-[10px] font-bold uppercase tracking-wider text-indigo-300 bg-indigo-500/20 px-2 py-0.5 rounded-md">
+                ⚡ Turbo 8x
+              </span>
+              <span id="overallStatusText" class="text-sm font-semibold text-white">Processing…</span>
+            </div>
+            <p class="text-[11px] text-amber-300/90 flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+              Keep this tab open and active for maximum speed
+            </p>
+          </div>
+          <span id="overallPercent" class="text-3xl sm:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-fuchsia-400 tabular-nums">0%</span>
+        </div>
+
+        <div class="w-full h-3 bg-surface-950 rounded-full overflow-hidden border border-zinc-800">
+          <div id="overallProgressBar" class="h-full w-0 bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500 progress-striped transition-all duration-150"></div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
+          <span id="overallPartsCount">0 / 0 parts finished</span>
+          <span id="overallElapsed">Elapsed: 0:00</span>
+        </div>
+      </div>
+
+      <!-- Parts Results -->
+      <div id="partsSection" class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-bold text-white">Output Parts</h3>
+          <button id="downloadAllBtn" type="button" class="hidden inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+            </svg>
+            Download All
+          </button>
+        </div>
+        <div id="partsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      'use strict';
+      
+      // PERFORMANCE: Prevent page unload during cutting
+      let processingActive = false;
+      window.addEventListener('beforeunload', (e) => {
+        if (processingActive) {
+          e.preventDefault();
+          e.returnValue = 'Video cutting in progress. Are you sure you want to leave?';
+          return e.returnValue;
+        }
+      });
+      
+      // PERFORMANCE: Debounce helper for smooth updates
+      function debounce(func, wait) {
+        let timeout;
+        return function executedFunction(...args) {
+          const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+          };
+          clearTimeout(timeout);
+          timeout = setTimeout(later, wait);
+        };
+      }
+      
+      // PERFORMANCE: RequestIdleCallback polyfill for background tasks
+      const scheduleWork = window.requestIdleCallback || ((cb) => setTimeout(cb, 1));
+      
+      const state = {
+        file: null,
+        objectUrl: null,
+        duration: 0,
+        width: 0,
+        height: 0,
+        segmentDuration: 180,
+        speed: 8,
+        ratio: 'original',
+        fit: 'blur',
+        dirHandle: null,
+        segments: [],
+        selectedSegments: new Set(), // NEW: Track selected segments
+        results: [],
+        isCutting: false,
+        isPaused: false,
+        isCancelled: false,
+        activeModalUrl: null,
+        previewRafId: null,
+        previewPartNumber: 1,
+        logoImage: null, // NEW: Store logo image
+        logoLoaded: false,
+        voiceEffect: 'none', // NEW: Voice effect selection
+        partProgress: {}, // NEW: Track progress for each part
+      };
+
+      // Load Olive Films logo
+      const logoImg = new Image();
+      logoImg.crossOrigin = 'anonymous';
+      logoImg.onload = () => {
+        state.logoImage = logoImg;
+        state.logoLoaded = true;
+        console.log('Olive Films logo loaded successfully');
+      };
+      logoImg.onerror = () => {
+        console.warn('Failed to load logo, will use fallback text');
+        state.logoLoaded = false;
+      };
+      // Olive Films logo as SVG (olive fruit with play button and leaves)
+      const logoSvg = `
+        <svg width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+          <!-- Olive fruit body -->
+          <ellipse cx="100" cy="110" rx="45" ry="60" fill="#647c3d"/>
+          
+          <!-- Stem -->
+          <path d="M 100 50 Q 105 55 108 65 Q 110 72 108 78" 
+                stroke="#647c3d" stroke-width="6" fill="none" stroke-linecap="round"/>
+          
+          <!-- Left leaf -->
+          <ellipse cx="85" cy="58" rx="20" ry="10" fill="#647c3d" 
+                   transform="rotate(-30 85 58)"/>
+          <!-- Leaf vein -->
+          <line x1="80" y1="58" x2="90" y2="58" stroke="#5a6635" stroke-width="1.5"/>
+          
+          <!-- Right leaf -->
+          <ellipse cx="118" cy="62" rx="22" ry="11" fill="#6b8540" 
+                   transform="rotate(25 118 62)"/>
+          <!-- Leaf vein -->
+          <line x1="112" y1="62" x2="124" y2="62" stroke="#5a6635" stroke-width="1.5"/>
+          
+          <!-- Play button (white triangle) -->
+          <path d="M 85 95 L 125 110 L 85 125 Z" fill="white"/>
+          
+          <!-- Highlight on olive -->
+          <ellipse cx="85" cy="100" rx="12" ry="20" fill="rgba(255,255,255,0.15)"/>
+        </svg>
+      `;
+      const svgBlob = new Blob([logoSvg], { type: 'image/svg+xml' });
+      logoImg.src = URL.createObjectURL(svgBlob);
+
+      const $ = (id) => document.getElementById(id);
+      const uploadSection = $('uploadSection');
+      const workspaceSection = $('workspaceSection');
+      const dropzone = $('dropzone');
+      const fileInput = $('fileInput');
+      const browseBtn = $('browseBtn');
+      const changeVideoBtn = $('changeVideoBtn');
+      const previewVideo = $('previewVideo');
+      const previewCanvas = $('previewCanvas');
+      const previewCanvasBar = $('previewCanvasBar');
+      const previewPlayBtn = $('previewPlayBtn');
+      const previewTimeText = $('previewTimeText');
+      const previewSeek = $('previewSeek');
+      const previewRatioBadge = $('previewRatioBadge');
+      const headerRatioBadge = $('headerRatioBadge');
+      const procVideo = $('procVideo');
+      const procCanvas = $('procCanvas');
+      const bgBlurCanvas = $('bgBlurCanvas');
+      const fileNameDisplay = $('fileNameDisplay');
+      const metaDuration = $('metaDuration');
+      const metaResolution = $('metaResolution');
+      const metaAspect = $('metaAspect');
+      const metaFps = $('metaFps');
+      const metaSize = $('metaSize');
+      const timelineBar = $('timelineBar');
+      const timelineCountBadge = $('timelineCountBadge');
+      const timelineMid = $('timelineMid');
+      const timelineEnd = $('timelineEnd');
+      const segMinutes = $('segMinutes');
+      const segSeconds = $('segSeconds');
+      const summaryPartCount = $('summaryPartCount');
+      const summarySelectedCount = $('summarySelectedCount');
+      const outputResHint = $('outputResHint');
+      const fitModeContainer = $('fitModeContainer');
+      const etaBadge = $('etaBadge');
+      const chooseFolderBtn = $('chooseFolderBtn');
+      const clearFolderBtn = $('clearFolderBtn');
+      const folderEmptyState = $('folderEmptyState');
+      const folderSelectedState = $('folderSelectedState');
+      const selectedFolderName = $('selectedFolderName');
+      const startCutBtn = $('startCutBtn');
+      const activeControlsRow = $('activeControlsRow');
+      const pauseResumeBtn = $('pauseResumeBtn');
+      const cancelCutBtn = $('cancelCutBtn');
+      const progressPanel = $('progressPanel');
+      const activeSpeedBadge = $('activeSpeedBadge');
+      const overallStatusText = $('overallStatusText');
+      const overallPercent = $('overallPercent');
+      const overallProgressBar = $('overallProgressBar');
+      const overallPartsCount = $('overallPartsCount');
+      const overallElapsed = $('overallElapsed');
+      const partsGrid = $('partsGrid');
+      const downloadAllBtn = $('downloadAllBtn');
+      const previewModal = $('previewModal');
+      const closeModalBtn = $('closeModalBtn');
+      const modalTitle = $('modalTitle');
+      const modalSubtitle = $('modalSubtitle');
+      const modalVideo = $('modalVideo');
+      const modalMeta = $('modalMeta');
+      const modalDownloadBtn = $('modalDownloadBtn');
+      const toastContainer = $('toastContainer');
+      const selectedCountBadge = $('selectedCountBadge');
+      const selectAllBtn = $('selectAllBtn');
+      const deselectAllBtn = $('deselectAllBtn');
+      const invertSelectionBtn = $('invertSelectionBtn');
+
+      const RATIO_PRESETS = {
+        original: { label: 'Original Size', w: null, h: null },
+        tiktok: { label: '9:16 • 1080×1920', w: 1080, h: 1920 },
+        youtube: { label: '16:9 • 1920×1080', w: 1920, h: 1080 },
+        square: { label: '1:1 • 1080×1080', w: 1080, h: 1080 },
+      };
+
+      const BLOCK_COLORS = [
+        'from-indigo-500 to-violet-500',
+        'from-fuchsia-500 to-pink-500',
+        'from-cyan-500 to-blue-500',
+        'from-emerald-500 to-teal-500',
+        'from-amber-500 to-orange-500',
+      ];
+
+      function toast(message, type = 'info') {
+        const el = document.createElement('div');
+        const styles = {
+          info: 'bg-surface-850 border-zinc-700 text-zinc-100',
+          success: 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200',
+          error: 'bg-rose-950/90 border-rose-500/40 text-rose-200',
+          warn: 'bg-amber-950/90 border-amber-500/40 text-amber-200',
+        }[type] || 'bg-surface-850 border-zinc-700 text-zinc-100';
+        el.className = `pointer-events-auto border rounded-xl px-4 py-2.5 text-xs font-medium shadow-xl transition-all duration-200 ${styles}`;
+        el.textContent = message;
+        toastContainer.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(8px)';
+          setTimeout(() => el.remove(), 220);
+        }, 3400);
+      }
+
+      function formatTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return '0:00';
+        const s = Math.floor(sec);
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const rem = s % 60;
+        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+        return `${m}:${String(rem).padStart(2, '0')}`;
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+        return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+      }
+
+      function getBaseName(fileName) {
+        return (fileName || 'video').replace(/\.[^/.]+$/, '').replace(/[^\w\-]+/g, '_');
+      }
+
+      // TikTok-compatible MP4 MIME type
+      function getSupportedMimeType(includeAudio = true) {
+        const candidates = includeAudio
+          ? [
+              'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+              'video/mp4;codecs=avc1.42E01E',
+              'video/mp4',
+              'video/webm;codecs=vp9,opus',
+              'video/webm',
+            ]
+          : [
+              'video/mp4;codecs=avc1.42E01E',
+              'video/mp4',
+              'video/webm;codecs=vp9',
+              'video/webm',
+            ];
+        for (const mime of candidates) {
+          if (window.MediaRecorder && MediaRecorder.isTypeSupported(mime)) {
+            return mime;
+          }
+        }
+        return 'video/mp4';
+      }
+
+      function getOutputDimensions() {
+        const preset = RATIO_PRESETS[state.ratio];
+        if (!preset || !preset.w) {
+          return { w: state.width || 1280, h: state.height || 720 };
+        }
+        return { w: preset.w, h: preset.h };
+      }
+
+      function drawOliveFilmsLogo(ctx, canvasWidth, canvasHeight) {
+        const paddingX = Math.round(canvasWidth * 0.025);
+        const paddingY = Math.round(canvasHeight * 0.025);
+        
+        // INCREASED logo size - much bigger now
+        const logoHeight = Math.max(60, Math.round(Math.min(canvasWidth, canvasHeight) * 0.12));
+        const logoWidth = logoHeight;
+        
+        // Text settings
+        const fontSize = Math.max(20, Math.round(logoHeight * 0.4));
+        const textGap = Math.round(logoHeight * 0.2);
+        
+        ctx.save();
+        ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+        const textMetrics = ctx.measureText('Olive Films');
+        const textWidth = textMetrics.width;
+        
+        // Total width: logo + gap + text
+        const totalWidth = logoWidth + textGap + textWidth;
+        const bgPadding = Math.round(logoHeight * 0.15);
+        
+        const x = canvasWidth - totalWidth - paddingX - bgPadding * 2;
+        const y = paddingY;
+        
+        // Draw background pill for logo + text
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.strokeStyle = 'rgba(163, 230, 53, 0.6)';
+        ctx.lineWidth = Math.max(2, Math.round(logoHeight * 0.03));
+        ctx.beginPath();
+        const bgRadius = Math.round(logoHeight * 0.3);
+        if (ctx.roundRect) {
+          ctx.roundRect(
+            x - bgPadding, 
+            y - bgPadding, 
+            totalWidth + bgPadding * 2, 
+            logoHeight + bgPadding * 2, 
+            bgRadius
+          );
+        } else {
+          ctx.rect(x - bgPadding, y - bgPadding, totalWidth + bgPadding * 2, logoHeight + bgPadding * 2);
+        }
+        ctx.fill();
+        ctx.stroke();
+        
+        // Draw the logo image if loaded
+        if (state.logoLoaded && state.logoImage) {
+          try {
+            ctx.drawImage(state.logoImage, x, y, logoWidth, logoHeight);
+          } catch (err) {
+            console.warn('Error drawing logo image:', err);
+          }
+        }
+        
+        // Draw "Olive Films" text next to logo
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+        
+        // Split into two lines for better styling
+        const textX = x + logoWidth + textGap;
+        const textY = y + logoHeight / 2;
+        
+        // Draw "Olive" in olive green color
+        ctx.fillStyle = '#a3e635';
+        ctx.fillText('Olive', textX, textY - fontSize * 0.25);
+        
+        // Draw "Films" in white below
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${Math.round(fontSize * 0.85)}px Inter, system-ui, sans-serif`;
+        ctx.fillText('Films', textX, textY + fontSize * 0.35);
+        
+        ctx.restore();
+      }
+
+      // Fallback text logo (simplified)
+      function drawTextLogo(ctx, canvasWidth, canvasHeight) {
+        const text = 'Olive Films';
+        const paddingX = Math.round(canvasWidth * 0.032);
+        const paddingY = Math.round(canvasHeight * 0.032);
+        const fontSize = Math.max(24, Math.round(Math.min(canvasWidth, canvasHeight) * 0.05));
+
+        ctx.save();
+        ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        const metrics = ctx.measureText(text);
+        const padBoxX = Math.round(fontSize * 0.6);
+        const padBoxY = Math.round(fontSize * 0.4);
+        const pillWidth = metrics.width + padBoxX * 2;
+        const pillHeight = fontSize + padBoxY * 2;
+        const x = canvasWidth - pillWidth - paddingX;
+        const y = paddingY;
+        const radius = Math.round(pillHeight * 0.4);
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.strokeStyle = 'rgba(163, 230, 53, 0.6)';
+        ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.06));
+
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(x, y, pillWidth, pillHeight, radius);
+        } else {
+          ctx.rect(x, y, pillWidth, pillHeight);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(text, x + padBoxX, y + pillHeight / 2);
+        ctx.restore();
+      }
+
+      function drawPartLabelBottom(ctx, canvasWidth, canvasHeight, partNumber) {
+        const label = `Part ${partNumber}`;
+        const fontSize = Math.max(18, Math.round(Math.min(canvasWidth, canvasHeight) * 0.044));
+        const bottomMargin = Math.round(canvasHeight * 0.045);
+
+        ctx.save();
+        ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+
+        const metrics = ctx.measureText(label);
+        const padX = Math.round(fontSize * 0.9);
+        const padY = Math.round(fontSize * 0.45);
+        const pillW = metrics.width + padX * 2;
+        const pillH = fontSize + padY * 2;
+        const x = (canvasWidth - pillW) / 2;
+        const y = canvasHeight - pillH - bottomMargin;
+        const radius = Math.round(pillH * 0.48);
+
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.68)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.05));
+
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(x, y, pillW, pillH, radius);
+        } else {
+          ctx.rect(x, y, pillW, pillH);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f4f4f5';
+        ctx.fillText(label, canvasWidth / 2, y + pillH / 2 + 1);
+        ctx.restore();
+      }
+
+      const bgCtx = bgBlurCanvas.getContext('2d', { alpha: false });
+      function renderFrame(ctx, videoEl, outW, outH, partNumber) {
+        const vw = videoEl.videoWidth || outW;
+        const vh = videoEl.videoHeight || outH;
+
+        if (state.ratio === 'original') {
+          // Draw original video
+          ctx.drawImage(videoEl, 0, 0, outW, outH);
+          // Add olive films logo on top of original video
+          drawOliveFilmsLogo(ctx, outW, outH);
+          // Add Part label on bottom
+          drawPartLabelBottom(ctx, outW, outH, partNumber || 1);
+          return;
+        }
+
+        if (state.fit === 'crop') {
+          // Draw cropped video
+          const scale = Math.max(outW / vw, outH / vh);
+          const sw = vw * scale;
+          const sh = vh * scale;
+          ctx.drawImage(videoEl, (outW - sw) / 2, (outH - sh) / 2, sw, sh);
+          // Add olive films logo on top of cropped video
+          drawOliveFilmsLogo(ctx, outW, outH);
+          // Add Part label on bottom
+          drawPartLabelBottom(ctx, outW, outH, partNumber || 1);
+        } else {
+          // Blur background mode
+          const smallW = Math.max(90, Math.round(outW / 6));
+          const smallH = Math.max(90, Math.round(outH / 6));
+          if (bgBlurCanvas.width !== smallW || bgBlurCanvas.height !== smallH) {
+            bgBlurCanvas.width = smallW;
+            bgBlurCanvas.height = smallH;
+          }
+
+          const bgScale = Math.max(smallW / vw, smallH / vh);
+          const bw = vw * bgScale;
+          const bh = vh * bgScale;
+          bgCtx.filter = 'blur(6px) brightness(0.58)';
+          bgCtx.drawImage(videoEl, (smallW - bw) / 2, (smallH - bh) / 2, bw, bh);
+          bgCtx.filter = 'none';
+
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'low';
+          ctx.drawImage(bgBlurCanvas, 0, 0, outW, outH);
+
+          ctx.imageSmoothingQuality = 'high';
+          const fgScale = Math.min(outW / vw, outH / vh);
+          const fw = vw * fgScale;
+          const fh = vh * fgScale;
+          ctx.drawImage(videoEl, (outW - fw) / 2, (outH - fh) / 2, fw, fh);
+
+          // Add olive films logo on top of blur video
+          drawOliveFilmsLogo(ctx, outW, outH);
+          // Add Part label on bottom
+          drawPartLabelBottom(ctx, outW, outH, partNumber || 1);
+        }
+      }
+
+      function buildPartFilename(index, start, end) {
+        const base = getBaseName(state.file ? state.file.name : 'video');
+        const num = String(index + 1).padStart(2, '0');
+        return `${base}_part${num}.mp4`;
+      }
+
+      function computeSegments() {
+        const dur = state.duration;
+        const segLen = Math.max(5, Math.min(600, state.segmentDuration));
+        const segments = [];
+        if (dur <= 0) return segments;
+
+        let start = 0;
+        let idx = 0;
+        while (start < dur - 0.15) {
+          const end = Math.min(dur, start + segLen);
+          segments.push({
+            index: idx,
+            start,
+            end,
+            duration: end - start,
+            filename: buildPartFilename(idx, start, end),
+          });
+          start = end;
+          idx++;
+        }
+        state.segments = segments;
+        
+        // Auto-select all segments initially
+        if (state.selectedSegments.size === 0) {
+          segments.forEach((_, i) => state.selectedSegments.add(i));
+        }
+        
+        return segments;
+      }
+
+      function getCurrentPartForTime(t) {
+        for (let i = 0; i < state.segments.length; i++) {
+          if (t >= state.segments[i].start && t < state.segments[i].end) {
+            return i + 1;
+          }
+        }
+        return state.segments.length || 1;
+      }
+
+      function updateSelectionUI() {
+        const total = state.segments.length;
+        const selected = state.selectedSegments.size;
+        
+        selectedCountBadge.textContent = selected === total ? 'All Selected' : `${selected} of ${total} Selected`;
+        summarySelectedCount.textContent = `${selected}`;
+        
+        // PERFORMANCE: Batch DOM updates
+        requestAnimationFrame(() => {
+          Array.from(timelineBar.children).forEach((block, i) => {
+            if (state.selectedSegments.has(i)) {
+              block.classList.add('selected');
+              block.classList.remove('disabled');
+            } else {
+              block.classList.remove('selected');
+              block.classList.add('disabled');
+            }
+          });
+        });
+        
+        const selectedDuration = Array.from(state.selectedSegments).reduce((sum, i) => {
+          return sum + (state.segments[i]?.duration || 0);
+        }, 0);
+        const estSec = selectedDuration > 0 ? Math.max(2, Math.ceil(selectedDuration / state.speed)) : 0;
+        etaBadge.textContent = selectedDuration > 0 ? `ETA: ~${formatTime(estSec)}` : 'ETA: —';
+        
+        startCutBtn.disabled = selected === 0;
+        startCutBtn.textContent = selected === 0 ? 'Select Parts First' : `Cut ${selected} Selected Part${selected !== 1 ? 's' : ''}`;
+      }
+
+      function renderTimelineAndSummary() {
+        const segs = computeSegments();
+        timelineCountBadge.textContent = `${segs.length} ${segs.length === 1 ? 'Part' : 'Parts'}`;
+        summaryPartCount.textContent = `${segs.length}`;
+        timelineMid.textContent = formatTime(state.duration / 2);
+        timelineEnd.textContent = formatTime(state.duration);
+
+        timelineBar.innerHTML = '';
+        segs.forEach((seg, i) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const pct = Math.max(1.5, (seg.duration / state.duration) * 100);
+          btn.style.width = `${pct}%`;
+          btn.className = `timeline-block h-full rounded-md bg-gradient-to-r ${BLOCK_COLORS[i % BLOCK_COLORS.length]} cursor-pointer relative`;
+          btn.title = `Part ${i + 1}: ${formatTime(seg.start)} → ${formatTime(seg.end)}\nClick to select/deselect`;
+          
+          // Add checkbox indicator
+          const checkbox = document.createElement('div');
+          checkbox.className = 'select-checkbox';
+          btn.appendChild(checkbox);
+          
+          // Click to toggle selection
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (state.selectedSegments.has(i)) {
+              state.selectedSegments.delete(i);
+              toast(`Part ${i + 1} deselected`, 'info');
+            } else {
+              state.selectedSegments.add(i);
+              toast(`Part ${i + 1} selected`, 'success');
+            }
+            updateSelectionUI();
+          });
+          
+          timelineBar.appendChild(btn);
+        });
+
+        updateSelectionUI();
+        if (!state.isCutting) {
+          renderPartsGrid();
+        }
+      }
+
+      function renderPartsGrid() {
+        // PERFORMANCE: Use DocumentFragment for batch updates
+        const fragment = document.createDocumentFragment();
+        partsGrid.innerHTML = '';
+        
+        state.segments.forEach((seg, idx) => {
+          const res = state.results[idx];
+          const isSelected = state.selectedSegments.has(idx);
+          
+          const card = document.createElement('div');
+          card.id = `part-card-${idx}`;
+          card.className = `bg-surface-900 border rounded-2xl p-4 space-y-3 transition ${
+            isSelected ? 'border-emerald-500/40' : 'border-zinc-800 opacity-50'
+          }`;
+
+          let statusBadge = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+            isSelected ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-surface-800 text-zinc-500 border border-zinc-700'
+          }">${isSelected ? 'Selected' : 'Not Selected'}</span>`;
+          
+          let actionsHtml = '';
+
+          if (res && res.status === 'done') {
+            statusBadge = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">✓ Ready</span>`;
+            actionsHtml = `
+              <div class="flex items-center gap-2 pt-1">
+                <button data-preview="${idx}" class="flex-1 text-[11px] font-semibold py-1.5 px-2.5 rounded-lg bg-surface-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition cursor-pointer">Preview</button>
+                <button data-download="${idx}" class="flex-1 text-[11px] font-semibold py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer">Download</button>
+              </div>
+            `;
+          } else if (res && res.status === 'cutting') {
+            statusBadge = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">⚡ Cutting…</span>`;
+          } else if (res && res.status === 'error') {
+            statusBadge = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">✕ Error</span>`;
+          }
+
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-white">Part ${idx + 1}</span>
+              ${statusBadge}
+            </div>
+            <div class="text-[11px] text-zinc-400 font-mono tabular-nums">${formatTime(seg.start)} → ${formatTime(seg.end)} (${formatTime(seg.duration)})</div>
+            <div class="text-[11px] text-indigo-300 font-mono truncate" title="${seg.filename}">${seg.filename}</div>
+            ${res && res.size ? `<div class="text-[10px] text-zinc-500">${formatBytes(res.size)}${res.savedToFolder ? ' • Saved' : ''}</div>` : ''}
+            ${actionsHtml}
+          `;
+
+          fragment.appendChild(card);
+        });
+        
+        partsGrid.appendChild(fragment);
+
+        // PERFORMANCE: Attach event listeners after render
+        scheduleWork(() => {
+          partsGrid.querySelectorAll('[data-preview]').forEach((btn) => {
+            btn.addEventListener('click', () => openPreviewModal(Number(btn.dataset.preview)));
+          });
+          partsGrid.querySelectorAll('[data-download]').forEach((btn) => {
+            btn.addEventListener('click', () => downloadPart(Number(btn.dataset.download)));
+          });
+        });
+      }
+
+      // Selection Tools
+      selectAllBtn.addEventListener('click', () => {
+        state.segments.forEach((_, i) => state.selectedSegments.add(i));
+        updateSelectionUI();
+        renderPartsGrid();
+        toast('All parts selected', 'success');
+      });
+
+      deselectAllBtn.addEventListener('click', () => {
+        state.selectedSegments.clear();
+        updateSelectionUI();
+        renderPartsGrid();
+        toast('All parts deselected', 'info');
+      });
+
+      invertSelectionBtn.addEventListener('click', () => {
+        const newSelection = new Set();
+        state.segments.forEach((_, i) => {
+          if (!state.selectedSegments.has(i)) newSelection.add(i);
+        });
+        state.selectedSegments = newSelection;
+        updateSelectionUI();
+        renderPartsGrid();
+        toast('Selection inverted', 'success');
+      });
+
+      const previewCtx = previewCanvas.getContext('2d', { alpha: false, desynchronized: true });
+      function drawPreviewOnce() {
+        if (state.ratio === 'original' || !previewVideo.videoWidth) return;
+        const { w, h } = getOutputDimensions();
+        if (previewCanvas.width !== w || previewCanvas.height !== h) {
+          previewCanvas.width = w;
+          previewCanvas.height = h;
+        }
+        const partNum = getCurrentPartForTime(previewVideo.currentTime || 0);
+        renderFrame(previewCtx, previewVideo, w, h, partNum);
+      }
+
+      function startPreviewLoop() {
+        stopPreviewLoop();
+        const loop = () => {
+          if (state.ratio !== 'original') {
+            drawPreviewOnce();
+            previewTimeText.textContent = `${formatTime(previewVideo.currentTime)} / ${formatTime(state.duration)}`;
+            if (state.duration > 0) {
+              previewSeek.value = ((previewVideo.currentTime / state.duration) * 100).toFixed(2);
+            }
+            state.previewRafId = requestAnimationFrame(loop);
+          }
+        };
+        state.previewRafId = requestAnimationFrame(loop);
+      }
+
+      function stopPreviewLoop() {
+        if (state.previewRafId) {
+          cancelAnimationFrame(state.previewRafId);
+          state.previewRafId = null;
+        }
+      }
+
+      function updateRatioUI() {
+        const preset = RATIO_PRESETS[state.ratio];
+        headerRatioBadge.textContent = preset.label;
+        previewRatioBadge.textContent = preset.label;
+        outputResHint.textContent = state.ratio === 'original' ? 'Source' : `${preset.w}×${preset.h}`;
+
+        document.querySelectorAll('.ratio-btn').forEach((btn) => {
+          const active = btn.dataset.ratio === state.ratio;
+          btn.className = active
+            ? 'ratio-btn text-left py-2 px-3 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer'
+            : 'ratio-btn text-left py-2 px-3 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer';
+        });
+
+        document.querySelectorAll('.fit-btn').forEach((btn) => {
+          const active = btn.dataset.fit === state.fit;
+          btn.className = active
+            ? 'fit-btn text-xs font-semibold py-2 px-2.5 rounded-xl bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-500/50 transition cursor-pointer'
+            : 'fit-btn text-xs font-semibold py-2 px-2.5 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer';
+        });
+
+        if (state.ratio === 'original') {
+          fitModeContainer.classList.add('hidden');
+          previewVideo.classList.remove('hidden');
+          previewCanvas.classList.add('hidden');
+          previewCanvasBar.classList.add('hidden');
+          stopPreviewLoop();
+        } else {
+          fitModeContainer.classList.remove('hidden');
+          previewVideo.classList.add('hidden');
+          previewCanvas.classList.remove('hidden');
+          previewCanvasBar.classList.remove('hidden');
+          drawPreviewOnce();
+          if (!previewVideo.paused) startPreviewLoop();
+        }
+      }
+
+      function loadVideoFile(file) {
+        if (!file || !file.type.startsWith('video/')) {
+          toast('Please select a valid video file.', 'error');
+          return;
+        }
+        if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+        state.file = file;
+        state.objectUrl = URL.createObjectURL(file);
+        state.results = [];
+        state.selectedSegments.clear();
+
+        fileNameDisplay.textContent = file.name;
+        metaSize.textContent = formatBytes(file.size);
+
+        previewVideo.src = state.objectUrl;
+        procVideo.src = state.objectUrl;
+
+        previewVideo.onloadedmetadata = () => {
+          state.duration = previewVideo.duration || 0;
+          state.width = previewVideo.videoWidth || 0;
+          state.height = previewVideo.videoHeight || 0;
+
+          metaDuration.textContent = formatTime(state.duration);
+          metaResolution.textContent = `${state.width}×${state.height}`;
+          const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+          const d = gcd(state.width, state.height) || 1;
+          metaAspect.textContent = `${state.width / d}:${state.height / d}`;
+
+          uploadSection.classList.add('hidden');
+          workspaceSection.classList.remove('hidden');
+          changeVideoBtn.classList.remove('hidden');
+          downloadAllBtn.classList.add('hidden');
+          progressPanel.classList.add('hidden');
+
+          updateRatioUI();
+          renderTimelineAndSummary();
+          toast('Video loaded successfully! Select parts to cut.', 'success');
+        };
+      }
+
+      async function chooseFolder() {
+        if (!('showDirectoryPicker' in window)) {
+          toast('Folder picker not supported; files will download normally.', 'warn');
+          return;
+        }
+        try {
+          state.dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          selectedFolderName.textContent = state.dirHandle.name;
+          folderEmptyState.classList.add('hidden');
+          folderSelectedState.classList.remove('hidden');
+          toast(`Saving to "${state.dirHandle.name}"`, 'success');
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            toast('Could not select folder.', 'error');
+          }
+        }
+      }
+
+      async function saveBlobToFolder(filename, blob) {
+        if (!state.dirHandle) return false;
+        try {
+          const handle = await state.dirHandle.getFileHandle(filename, { create: true });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function triggerBrowserDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+
+      function downloadPart(idx) {
+        const res = state.results[idx];
+        const seg = state.segments[idx];
+        if (!res || !res.blob || !seg) return;
+        triggerBrowserDownload(res.blob, seg.filename);
+      }
+
+      function openPreviewModal(idx) {
+        const res = state.results[idx];
+        const seg = state.segments[idx];
+        if (!res || !res.blob || !seg) return;
+
+        if (state.activeModalUrl) URL.revokeObjectURL(state.activeModalUrl);
+        state.activeModalUrl = URL.createObjectURL(res.blob);
+        
+        modalVideo.src = state.activeModalUrl;
+        modalTitle.textContent = `Part ${idx + 1} Preview`;
+        modalSubtitle.textContent = `${formatTime(seg.start)} → ${formatTime(seg.end)} • ${formatTime(seg.duration)}`;
+        modalMeta.textContent = `${seg.filename} • ${formatBytes(res.size)}`;
+        modalDownloadBtn.onclick = () => downloadPart(idx);
+        
+        previewModal.classList.remove('hidden');
+      }
+
+      closeModalBtn.addEventListener('click', () => {
+        previewModal.classList.add('hidden');
+        modalVideo.pause();
+        modalVideo.src = '';
+        if (state.activeModalUrl) {
+          URL.revokeObjectURL(state.activeModalUrl);
+          state.activeModalUrl = null;
+        }
+      });
+
+      async function cutSelectedParts() {
+        const selectedIndices = Array.from(state.selectedSegments).sort((a, b) => a - b);
+        
+        if (selectedIndices.length === 0) {
+          toast('Please select at least one part to cut', 'warn');
+          return;
+        }
+
+        // PERFORMANCE: Prevent page reload during processing
+        processingActive = true;
+
+        // MEMORY CHECK: Warn if selecting too many parts
+        if (selectedIndices.length > 20) {
+          if (!confirm(`You selected ${selectedIndices.length} parts. Processing many parts may cause memory issues. Continue?`)) {
+            processingActive = false;
+            return;
+          }
+        }
+
+        state.isCutting = true;
+        state.isPaused = false;
+        state.isCancelled = false;
+        state.results = [];
+
+        startCutBtn.classList.add('hidden');
+        activeControlsRow.classList.remove('hidden');
+        progressPanel.classList.remove('hidden');
+
+        activeSpeedBadge.textContent = state.speed === 1 ? '1x Normal' : state.speed === 4 ? '⚡ 4x Fast' : '⚡ Turbo 8x';
+        
+        const startTime = Date.now();
+        
+        for (let i = 0; i < selectedIndices.length; i++) {
+          if (state.isCancelled) break;
+          
+          while (state.isPaused) {
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          const idx = selectedIndices[i];
+          const seg = state.segments[idx];
+          
+          // PERFORMANCE: Throttle UI updates
+          if (i % 1 === 0 || i === selectedIndices.length - 1) {
+            overallStatusText.textContent = `Cutting Part ${idx + 1} of ${state.segments.length}...`;
+            overallPercent.textContent = `${Math.round(((i) / selectedIndices.length) * 100)}%`;
+            overallProgressBar.style.width = `${((i) / selectedIndices.length) * 100}%`;
+            overallPartsCount.textContent = `${i} / ${selectedIndices.length} parts finished`;
+            overallElapsed.textContent = `Elapsed: ${formatTime((Date.now() - startTime) / 1000)}`;
+          }
+
+          state.results[idx] = { status: 'cutting' };
+          
+          // PERFORMANCE: Only update grid every 3rd part or last part
+          if (i % 3 === 0 || i === selectedIndices.length - 1) {
+            renderPartsGrid();
+          }
+
+          try {
+            const blob = await cutPart(seg);
+            state.results[idx] = {
+              status: 'done',
+              blob,
+              size: blob.size,
+              savedToFolder: false,
+            };
+
+            // MEMORY OPTIMIZATION: Try to save to folder immediately to free memory
+            if (state.dirHandle) {
+              const saved = await saveBlobToFolder(seg.filename, blob);
+              if (saved) {
+                state.results[idx].savedToFolder = true;
+              }
+            }
+
+            // PERFORMANCE: Only update grid every 3rd part
+            if (i % 3 === 0 || i === selectedIndices.length - 1) {
+              renderPartsGrid();
+            }
+            
+            // MEMORY OPTIMIZATION: Small delay between parts to let browser cleanup
+            await new Promise(r => setTimeout(r, 50));
+            
+          } catch (err) {
+            console.error(`Error cutting part ${idx}:`, err);
+            state.results[idx] = { 
+              status: 'error',
+              error: err.message || 'Unknown error'
+            };
+            renderPartsGrid();
+            
+            // If out of memory error, stop processing
+            if (err.message && err.message.includes('memory')) {
+              toast('Out of memory! Try selecting fewer parts or use lower quality.', 'error');
+              state.isCancelled = true;
+              break;
+            }
+          }
+        }
+
+        // PERFORMANCE: Re-enable page navigation
+        processingActive = false;
+
+        state.isCutting = false;
+        overallStatusText.textContent = state.isCancelled ? 'Cancelled' : 'All Done!';
+        overallPercent.textContent = '100%';
+        overallProgressBar.style.width = '100%';
+        overallPartsCount.textContent = `${selectedIndices.filter(idx => state.results[idx]?.status === 'done').length} / ${selectedIndices.length} parts finished`;
+        
+        startCutBtn.classList.remove('hidden');
+        activeControlsRow.classList.add('hidden');
+        downloadAllBtn.classList.remove('hidden');
+        
+        // Final grid update
+        renderPartsGrid();
+        
+        const successCount = selectedIndices.filter(idx => state.results[idx]?.status === 'done').length;
+        if (!state.isCancelled && successCount > 0) {
+          toast(`Successfully cut ${successCount} part${successCount !== 1 ? 's' : ''}!`, 'success');
+        } else if (successCount > 0) {
+          toast(`Completed ${successCount} of ${selectedIndices.length} parts before stopping`, 'warn');
+        }
+      }
+
+      async function cutPart(seg) {
+        return new Promise((resolve, reject) => {
+          const { w, h } = getOutputDimensions();
+          
+          // MEMORY OPTIMIZATION: Limit max resolution to prevent out of memory
+          let finalW = w;
+          let finalH = h;
+          const maxPixels = 1920 * 1080; // Max 1080p
+          if (finalW * finalH > maxPixels) {
+            const scale = Math.sqrt(maxPixels / (finalW * finalH));
+            finalW = Math.round(finalW * scale);
+            finalH = Math.round(finalH * scale);
+            console.log(`Downscaled output from ${w}×${h} to ${finalW}×${finalH} to save memory`);
+          }
+          
+          if (procCanvas.width !== finalW || procCanvas.height !== finalH) {
+            procCanvas.width = finalW;
+            procCanvas.height = finalH;
+          }
+
+          const ctx = procCanvas.getContext('2d', { 
+            alpha: false, 
+            desynchronized: true,
+            willReadFrequently: false // Performance optimization
+          });
+          
+          const chunks = [];
+          const mime = getSupportedMimeType(state.speed === 1);
+          
+          // MEMORY OPTIMIZATION: Adjust bitrate based on resolution and speed
+          let videoBitsPerSecond;
+          if (state.speed === 8) {
+            videoBitsPerSecond = 2000000; // 2 Mbps for turbo
+          } else if (state.speed === 4) {
+            videoBitsPerSecond = 3000000; // 3 Mbps for fast
+          } else {
+            videoBitsPerSecond = 5000000; // 5 Mbps for normal
+          }
+          
+          const stream = procCanvas.captureStream(30);
+          
+          // Add audio for 1x speed only
+          if (state.speed === 1 && procVideo.captureStream) {
+            try {
+              const audioCtx = new AudioContext();
+              const source = audioCtx.createMediaElementSource(procVideo);
+              const dest = audioCtx.createMediaStreamDestination();
+              source.connect(dest);
+              source.connect(audioCtx.destination);
+              dest.stream.getAudioTracks().forEach(track => stream.addTrack(track));
+            } catch (err) {
+              console.warn('Audio capture failed:', err);
+            }
+          }
+
+          const recorder = new MediaRecorder(stream, { 
+            mimeType: mime, 
+            videoBitsPerSecond 
+          });
+          
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) {
+              chunks.push(e.data);
+              // MEMORY OPTIMIZATION: Clear large chunks periodically
+              if (chunks.length > 100) {
+                console.warn('Many chunks accumulated, may need to reduce quality');
+              }
+            }
+          };
+
+          recorder.onstop = () => {
+            try {
+              const blob = new Blob(chunks, { type: 'video/mp4' });
+              // Clear chunks to free memory
+              chunks.length = 0;
+              resolve(blob);
+            } catch (err) {
+              reject(new Error('Failed to create video blob: ' + err.message));
+            }
+          };
+
+          recorder.onerror = (err) => {
+            console.error('MediaRecorder error:', err);
+            reject(err);
+          };
+
+          let frameCount = 0;
+          const maxFrames = Math.ceil((seg.end - seg.start) * 30) + 10; // Estimate max frames
+
+          procVideo.currentTime = seg.start;
+          procVideo.onseeked = () => {
+            recorder.start(100); // Collect data every 100ms to reduce memory
+            procVideo.play();
+
+            const draw = () => {
+              if (procVideo.currentTime >= seg.end || state.isCancelled) {
+                procVideo.pause();
+                setTimeout(() => recorder.stop(), 200); // Small delay to ensure last frames
+                return;
+              }
+              
+              frameCount++;
+              if (frameCount > maxFrames) {
+                console.warn('Max frames reached, stopping recording');
+                procVideo.pause();
+                recorder.stop();
+                return;
+              }
+              
+              try {
+                renderFrame(ctx, procVideo, finalW, finalH, seg.index + 1);
+              } catch (err) {
+                console.error('Frame render error:', err);
+                procVideo.pause();
+                recorder.stop();
+                reject(err);
+                return;
+              }
+              
+              requestAnimationFrame(draw);
+            };
+            draw();
+          };
+
+          procVideo.ontimeupdate = () => {
+            if (procVideo.currentTime >= seg.end) {
+              procVideo.pause();
+              setTimeout(() => {
+                if (recorder.state === 'recording') {
+                  recorder.stop();
+                }
+              }, 100);
+            }
+          };
+          
+          // MEMORY OPTIMIZATION: Timeout to prevent infinite loops
+          setTimeout(() => {
+            if (recorder.state === 'recording') {
+              console.warn('Recording timeout, forcing stop');
+              procVideo.pause();
+              recorder.stop();
+            }
+          }, (seg.end - seg.start + 5) * 1000 / state.speed);
+        });
+      }
+
+      pauseResumeBtn.addEventListener('click', () => {
+        state.isPaused = !state.isPaused;
+        pauseResumeBtn.textContent = state.isPaused ? 'Resume' : 'Pause';
+        toast(state.isPaused ? 'Paused' : 'Resumed', 'info');
+      });
+
+      cancelCutBtn.addEventListener('click', () => {
+        state.isCancelled = true;
+        toast('Cancelling...', 'warn');
+      });
+
+      startCutBtn.addEventListener('click', cutSelectedParts);
+
+      // Event listeners
+      dropzone.addEventListener('click', () => fileInput.click());
+      browseBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fileInput.click();
+      });
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          loadVideoFile(e.target.files[0]);
+        }
+      });
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.style.borderColor = '#6366f1';
+      });
+      dropzone.addEventListener('dragleave', () => {
+        dropzone.style.borderColor = '';
+      });
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.style.borderColor = '';
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadVideoFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      changeVideoBtn.addEventListener('click', () => {
+        workspaceSection.classList.add('hidden');
+        uploadSection.classList.remove('hidden');
+        changeVideoBtn.classList.add('hidden');
+        if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+        state.selectedSegments.clear();
+        fileInput.value = '';
+      });
+
+      previewPlayBtn.addEventListener('click', () => {
+        if (previewVideo.paused) {
+          previewVideo.play();
+          startPreviewLoop();
+          previewPlayBtn.textContent = 'Pause';
+        } else {
+          previewVideo.pause();
+          stopPreviewLoop();
+          previewPlayBtn.textContent = 'Play';
+        }
+      });
+
+      previewSeek.addEventListener('input', (e) => {
+        const pct = parseFloat(e.target.value);
+        previewVideo.currentTime = (pct / 100) * state.duration;
+        if (state.ratio !== 'original') drawPreviewOnce();
+      });
+
+      // PERFORMANCE: Debounced input handlers
+      const debouncedSegmentUpdate = debounce(() => {
+        const mins = Math.max(0, Math.min(10, parseInt(segMinutes.value) || 0));
+        const secs = Math.max(0, Math.min(59, parseInt(segSeconds.value) || 0));
+        state.segmentDuration = mins * 60 + secs;
+        if (state.segmentDuration < 5) state.segmentDuration = 5;
+        renderTimelineAndSummary();
+      }, 300);
+
+      [segMinutes, segSeconds].forEach(input => {
+        input.addEventListener('input', debouncedSegmentUpdate);
+      });
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const preset = parseInt(btn.dataset.preset);
+          state.segmentDuration = preset;
+          segMinutes.value = Math.floor(preset / 60);
+          segSeconds.value = preset % 60;
+          document.querySelectorAll('.preset-btn').forEach(b => {
+            b.className = 'preset-btn text-xs font-semibold py-2 px-2 rounded-xl bg-surface-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer';
+          });
+          btn.className = 'preset-btn text-xs font-semibold py-2 px-2 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer';
+          renderTimelineAndSummary();
+        });
+      });
+
+      document.querySelectorAll('.ratio-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.ratio = btn.dataset.ratio;
+          updateRatioUI();
+        });
+      });
+
+      document.querySelectorAll('.fit-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.fit = btn.dataset.fit;
+          updateRatioUI();
+        });
+      });
+
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.speed = parseInt(btn.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach(b => {
+            b.className = 'speed-btn text-[11px] font-semibold py-2 px-1.5 rounded-xl bg-surface-800 text-zinc-300 border border-zinc-700 hover:bg-zinc-700 transition cursor-pointer';
+          });
+          btn.className = 'speed-btn text-[11px] font-semibold py-2 px-1.5 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-500/50 transition cursor-pointer';
+          renderTimelineAndSummary();
+        });
+      });
+
+      chooseFolderBtn.addEventListener('click', chooseFolder);
+      clearFolderBtn.addEventListener('click', () => {
+        state.dirHandle = null;
+        folderEmptyState.classList.remove('hidden');
+        folderSelectedState.classList.add('hidden');
+        toast('Folder cleared', 'info');
+      });
+
+      downloadAllBtn.addEventListener('click', () => {
+        let count = 0;
+        state.results.forEach((res, idx) => {
+          if (res && res.blob && res.status === 'done') {
+            setTimeout(() => downloadPart(idx), count * 100);
+            count++;
+          }
+        });
+        if (count > 0) toast(`Downloading ${count} parts...`, 'success');
+      });
+    })();
+  </script>
+</body>
+</html>
