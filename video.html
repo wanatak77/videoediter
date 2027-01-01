@@ -100,7 +100,6 @@
         width: 100%;
       }
     }
-  </style>
 
     @keyframes activeGlow {
       0%, 100% { border-color: rgba(99, 102, 241, 0.45); }
@@ -247,7 +246,7 @@
       </div>
 
       <div id="dropzone" class="group relative rounded-3xl border-2 border-dashed border-zinc-700/80 hover:border-indigo-500/70 bg-surface-900/80 hover:bg-surface-850/90 transition-all p-10 sm:p-14 text-center cursor-pointer shadow-xl">
-        <input id="fileInput" type="file" accept="video/*" capture="environment" class="hidden" />
+        <input id="fileInput" type="file" accept="video/*" capture="user" class="hidden" multiple />
         <div class="w-16 h-16 mx-auto mb-5 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center group-hover:scale-105 transition-transform">
           <svg class="w-8 h-8 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
@@ -2135,17 +2134,20 @@
       browseBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         
-        // On mobile, request permissions before file input
-        if (navigator.userAgent.match(/mobile|android|iphone|ipad/i) && !state.file) {
-          StorageManager.requestPermissions().then(() => {
-            fileInput.click();
-          });
+        // On mobile, open camera directly for capture
+        const isMobile = /mobile|android|iphone|ipad/i.test(navigator.userAgent);
+        
+        if (isMobile) {
+          // For Android, set capture attribute for camera access
+          fileInput.setAttribute('capture', 'environment');
+          fileInput.click();
         } else {
           fileInput.click();
         }
       });
       fileInput.addEventListener('change', (e) => {
-        if (e.target.files && e.target.files[0]) {
+        if (e.target.files && e.target.files.length > 0) {
+          // Use the first file for now - we can extend to handle multiple later
           loadVideoFile(e.target.files[0]);
         }
       });
